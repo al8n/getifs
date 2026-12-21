@@ -3,9 +3,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use smallvec_wrapper::SmallVec;
-use smol_str::SmolStr;
 
-use super::os;
+use super::{os, InterfaceName};
 
 macro_rules! routev_impl {
   ($kind:literal) => {
@@ -47,7 +46,7 @@ macro_rules! routev_impl {
         /// Returns the output interface name.
         ///
         /// This method invokes `if_indextoname` internally.
-        pub fn name(&self) -> io::Result<SmolStr> {
+        pub fn name(&self) -> io::Result<InterfaceName> {
           crate::idx_to_name::ifindex_to_name(self.index)
         }
 
@@ -129,7 +128,7 @@ impl IpRoute {
   /// Returns the output interface name.
   ///
   /// This method invokes `if_indextoname` internally.
-  pub fn name(&self) -> io::Result<SmolStr> {
+  pub fn name(&self) -> io::Result<InterfaceName> {
     crate::idx_to_name::ifindex_to_name(self.index())
   }
 

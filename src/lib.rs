@@ -23,6 +23,7 @@ pub use hardware_address::{
 pub use idx_to_name::ifindex_to_name;
 pub use ifaddr::*;
 pub use ifnet::*;
+pub use interface_name::InterfaceName;
 pub use interface_query::*;
 pub use interfaces::*;
 pub use ip_math::*;
@@ -49,7 +50,7 @@ pub use route::*;
 /// Compact collections returned by the interface, address, gateway, and route
 /// queries.
 pub use smallvec_wrapper::{SmallVec, TinyVec};
-/// The string type used for interface names.
+/// The inline string type used internally for valid UTF-8 [`InterfaceName`]s.
 pub use smol_str::SmolStr;
 
 mod default_interfaces;
@@ -58,6 +59,7 @@ mod hardware;
 mod idx_to_name;
 mod ifaddr;
 mod ifnet;
+mod interface_name;
 mod interface_query;
 mod interfaces;
 mod ip_math;

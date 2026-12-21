@@ -1,5 +1,5 @@
 use criterion::*;
-use getifs::SmolStr;
+use getifs::InterfaceName;
 use network_interface::NetworkInterfaceConfig;
 
 fn loopback_interface() -> Option<getifs::Interface> {
@@ -36,7 +36,7 @@ fn bench_getifs_interface_by_index(c: &mut Criterion) {
 }
 
 fn bench_getifs_interface_by_name(c: &mut Criterion) {
-  let name = loopback_interface().map_or(SmolStr::default(), |ifi| ifi.name().clone());
+  let name = loopback_interface().map_or(InterfaceName::default(), |ifi| ifi.name().clone());
   c.bench_with_input(
     BenchmarkId::new("getifs::interface_by_name", name.clone()),
     &name,
@@ -103,7 +103,7 @@ fn bench_network_interface_interface_by_index(c: &mut Criterion) {
 }
 
 fn bench_network_interface_interface_by_name(c: &mut Criterion) {
-  let name = loopback_interface().map_or(SmolStr::default(), |ifi| ifi.name().clone());
+  let name = loopback_interface().map_or(InterfaceName::default(), |ifi| ifi.name().clone());
   c.bench_with_input(
     BenchmarkId::new("network_interface::interface_by_name", name.clone()),
     &name,

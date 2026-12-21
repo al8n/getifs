@@ -10,14 +10,16 @@ use hardware_address::xtoi2;
 use ipnet::{Ipv4Net, Ipv6Net};
 use rustix::net::AddressFamily;
 use smallvec_wrapper::{SmallVec, TinyVec};
-use smol_str::SmolStr;
 
 use super::{
-  IfAddr, IfNet, Ifv4Addr, Ifv4Net, Ifv6Addr, Ifv6Net, Interface, IpRoute, Ipv4Route, Ipv6Route,
-  Net,
+  IfAddr, IfNet, Ifv4Addr, Ifv4Net, Ifv6Addr, Ifv6Net, Interface, InterfaceName, IpRoute,
+  Ipv4Route, Ipv6Route, Net,
 };
 
 pub(crate) use local_addr::*;
+
+#[path = "linux/ifreq.rs"]
+pub(crate) mod ifreq;
 
 #[path = "linux/netlink.rs"]
 mod netlink;
@@ -290,7 +292,7 @@ impl Interface {
     Self {
       index,
       mtu: 0,
-      name: SmolStr::default(),
+      name: InterfaceName::empty(),
       hardware_addr: None,
       flags,
     }

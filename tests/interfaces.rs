@@ -77,7 +77,7 @@ fn ifis() {
 
   for interface in snapshot {
     let index = interface.index();
-    let name = interface.name().to_string();
+    let name = interface.name().clone();
     println!(
       "{}: flags={:?} index={} mtu={} hwaddr={:?}",
       name,
@@ -90,7 +90,7 @@ fn ifis() {
     match interface_by_index(index) {
       Ok(Some(found)) => {
         assert_eq!(found.index(), index);
-        assert_eq!(found.name().as_str(), name);
+        assert_eq!(found.name(), &name);
       }
       Ok(None) if interface_disappeared(index, &name) => continue,
       Ok(None) => panic!("interface_by_index({index}) lost a still-present {name}"),
@@ -101,7 +101,7 @@ fn ifis() {
     match interface_by_name(&name) {
       Ok(Some(found)) => {
         assert_eq!(found.index(), index);
-        assert_eq!(found.name().as_str(), name);
+        assert_eq!(found.name(), &name);
       }
       Ok(None) if interface_disappeared(index, &name) => continue,
       Ok(None) => panic!("interface_by_name({name}) lost a still-present interface"),
@@ -143,7 +143,7 @@ fn if_unicast_addrs() {
   let mut saw_loopback = false;
   for interface in snapshot {
     let index = interface.index();
-    let name = interface.name().to_string();
+    let name = interface.name().clone();
     let addrs = match interface.addrs() {
       Ok(addrs) => addrs,
       Err(_) if interface_disappeared(index, &name) => continue,

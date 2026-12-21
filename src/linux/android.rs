@@ -9,7 +9,8 @@
 //! and Go's `net` package fall back to.
 //!
 //! We take the interface indices from the address dump, then fill
-//! name / MTU / flags via ioctl. MAC addresses are privacy-restricted on
+//! name / MTU / flags via raw `struct ifreq` ioctls (preserving non-UTF-8
+//! interface names losslessly). MAC addresses are privacy-restricted on
 //! Android (apps read all-zero), so `mac_addr` is left `None`.
 //!
 //! Limitation: because the index list comes from the address dump,
@@ -39,51 +40,15 @@ use std::{collections::BTreeSet, io};
 
 use rustix::{
   fd::{AsFd, BorrowedFd},
-  ioctl::{self, Opcode, Updater},
-  net::{
-    netdevice::{index_to_name_inlined, name_to_index},
-    socket_with, AddressFamily, SocketFlags, SocketType,
-  },
+  net::{socket_with, AddressFamily, SocketFlags, SocketType},
 };
 use smallvec_wrapper::TinyVec;
-use smol_str::SmolStr;
 
 use super::{
+  ifreq::{index_to_name_raw, interface_flags, interface_mtu, name_to_index_raw},
   netlink::{netlink_addr, FilterMode},
-  Flags,
 };
 use crate::{IfNet, Interface};
-
-const IF_NAMESIZE: usize = 16;
-
-// Stable Linux UAPI opcodes (include/uapi/linux/sockios.h). The SIOC* numbers
-// are raw opcodes (not `_IOC`-encoded), so they are used as the ioctl opcode
-// directly; `Updater` selects the read-write direction.
-const SIOCGIFFLAGS: Opcode = 0x8913;
-const SIOCGIFMTU: Opcode = 0x8921;
-
-/// `struct ifreq`: a 16-byte interface name followed by a union large enough
-/// for any member (`struct ifmap` / `sockaddr`). We read the result out of
-/// the raw `ifr_ifru` bytes rather than naming a union field, keeping the
-/// layout explicit and self-contained.
-#[repr(C)]
-struct Ifreq {
-  ifr_name: [u8; IF_NAMESIZE],
-  ifr_ifru: [u8; 24],
-}
-
-impl Ifreq {
-  fn for_name(name: &str) -> Self {
-    let mut ifr = Ifreq {
-      ifr_name: [0; IF_NAMESIZE],
-      ifr_ifru: [0; 24],
-    };
-    let bytes = name.as_bytes();
-    let n = bytes.len().min(IF_NAMESIZE - 1);
-    ifr.ifr_name[..n].copy_from_slice(&bytes[..n]);
-    ifr
-  }
-}
 
 pub(super) fn interface_table(index: u32) -> io::Result<TinyVec<Interface>> {
   // Datagram socket used purely as an ioctl handle; SIOCGIF* on it is
@@ -130,48 +95,35 @@ pub(super) fn interface_table(index: u32) -> io::Result<TinyVec<Interface>> {
 /// error — is propagated rather than masked as a zeroed or missing
 /// interface, so a real problem can't pass as a successful-but-wrong result.
 fn build_interface(sock: BorrowedFd<'_>, index: u32) -> io::Result<Option<Interface>> {
-  // `index_to_name_inlined` issues SIOCGIFNAME, permitted for untrusted_app.
-  let name = match index_to_name_inlined(sock, index) {
-    Ok(n) => SmolStr::new(n.as_str()),
-    Err(e) if vanished(e) => return Ok(None),
-    // rustix returns ILSEQ for a non-UTF8 interface name. Linux names are
-    // arbitrary bytes, so rather than abort the whole enumeration for one
-    // exotic/vendor name, skip just this interface, as the netlink path
-    // does: getifs exposes only UTF-8 interface names.
-    Err(e) if e == rustix::io::Errno::ILSEQ => return Ok(None),
-    Err(e) => return Err(e.into()),
+  let name = match index_to_name_raw(sock, index) {
+    Ok(n) => n,
+    Err(e) if vanished(&e) => return Ok(None),
+    Err(e) => return Err(e),
   };
 
-  let mut ifr = Ifreq::for_name(&name);
-
-  // SIOCGIFMTU writes the MTU (an int) into the front of the ifru union.
-  let mtu = match unsafe { ioctl::ioctl(sock, Updater::<SIOCGIFMTU, Ifreq>::new(&mut ifr)) } {
-    Ok(()) => i32::from_ne_bytes(ifr.ifr_ifru[..4].try_into().unwrap()) as u32,
-    Err(e) if vanished(e) => return Ok(None),
-    Err(e) => return Err(e.into()),
+  let mtu = match interface_mtu(sock, name.as_bytes()) {
+    Ok(mtu) => mtu,
+    Err(e) if vanished(&e) => return Ok(None),
+    Err(e) => return Err(e),
   };
 
-  // SIOCGIFFLAGS writes the flags (a short) into the front of the union.
-  let flags = match unsafe { ioctl::ioctl(sock, Updater::<SIOCGIFFLAGS, Ifreq>::new(&mut ifr)) } {
-    Ok(()) => {
-      let raw = i16::from_ne_bytes(ifr.ifr_ifru[..2].try_into().unwrap()) as u16;
-      Flags::from_bits_truncate(raw as u32)
-    }
-    Err(e) if vanished(e) => return Ok(None),
-    Err(e) => return Err(e.into()),
+  let flags = match interface_flags(sock, name.as_bytes()) {
+    Ok(flags) => flags,
+    Err(e) if vanished(&e) => return Ok(None),
+    Err(e) => return Err(e),
   };
 
   // Guard against a name being reassigned between the index->name resolution
   // and the by-name SIOCGIF* ioctls (TOCTOU): the ioctls operate by name, so
   // if `index` was deleted and another interface took its name, the MTU/flags
-  // just read would belong to that other device. Re-resolve the name and
+  // just read would belong to that other device. Re-resolve the raw name and
   // require it still maps to the requested index; on mismatch (or a vanished
   // name) treat this index as gone.
-  match name_to_index(sock, name.as_str()) {
+  match name_to_index_raw(sock, name.as_bytes()) {
     Ok(i) if i == index => {}
     Ok(_) => return Ok(None),
-    Err(e) if vanished(e) => return Ok(None),
-    Err(e) => return Err(e.into()),
+    Err(e) if vanished(&e) => return Ok(None),
+    Err(e) => return Err(e),
   }
 
   Ok(Some(Interface {
@@ -189,6 +141,7 @@ fn build_interface(sock: BorrowedFd<'_>, index: u32) -> io::Result<Option<Interf
 /// lookups (DHCP renewal, VPN connect/disconnect). The kernel reports that
 /// as `ENODEV` / `ENXIO`; only those are treated as "skip this index". Every
 /// other errno is a real failure that must propagate.
-fn vanished(e: rustix::io::Errno) -> bool {
-  crate::interfaces::is_missing_interface_errno(e.raw_os_error())
+fn vanished(e: &io::Error) -> bool {
+  e.raw_os_error()
+    .is_some_and(crate::interfaces::is_missing_interface_errno)
 }

@@ -1,15 +1,15 @@
 use std::{
+  ffi::OsStr,
   io,
   net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
 use hardware_address::MacAddr;
 use smallvec_wrapper::{SmallVec, TinyVec};
-use smol_str::SmolStr;
 
 use super::{
   ifname_to_index, ipv4_filter_to_ip_filter, ipv6_filter_to_ip_filter, os, Flags, HardwareAddr,
-  IfNet, Ifv4Net, Ifv6Net,
+  IfNet, Ifv4Net, Ifv6Net, InterfaceName,
 };
 
 // `IfAddr` / `Ifv4Addr` / `Ifv6Addr` appear only inside `cfg_multicast!`
@@ -32,7 +32,7 @@ use super::{IfAddr, Ifv4Addr, Ifv6Addr};
 pub struct Interface {
   pub(super) index: u32,
   pub(super) mtu: u32,
-  pub(super) name: SmolStr,
+  pub(super) name: InterfaceName,
   pub(super) hardware_addr: Option<HardwareAddr>,
   pub(super) flags: Flags,
 }
@@ -44,9 +44,9 @@ impl Interface {
     self.index
   }
 
-  /// Returns the interface name.
+  /// Returns the lossless captured interface name.
   #[inline]
-  pub const fn name(&self) -> &SmolStr {
+  pub const fn name(&self) -> &InterfaceName {
     &self.name
   }
 
@@ -563,10 +563,10 @@ fn interface_table_for_index(index: u32) -> io::Result<TinyVec<Interface>> {
 
 /// Returns the interface specified by index.
 ///
-/// Returns `Ok(None)` when the index is absent from the interface enumeration,
-/// including an interface skipped because its name is not representable as
-/// UTF-8, or when the platform reports a known missing-interface OS error.
-/// Permission, parse, and other errors are returned as `Err`.
+/// Returns `Ok(None)` when the index is absent from the interface enumeration
+/// or when the platform reports a known missing-interface OS error. Interfaces
+/// with non-UTF-8 (or ill-formed UTF-16) names are preserved rather than
+/// dropped. Permission, parse, and other errors are returned as `Err`.
 ///
 /// ## Example
 ///
@@ -593,10 +593,14 @@ pub fn interface_by_index(index: u32) -> io::Result<Option<Interface>> {
 
 /// Returns the interface specified by name.
 ///
+/// Accepts any operating-system string (`&str`, `&InterfaceName`, `&OsStr`,
+/// etc.), so interfaces with non-UTF-8 names on Unix or unpaired UTF-16
+/// surrogates on Windows can be looked up losslessly.
+///
 /// Returns `Ok(None)` when the name does not resolve to an interface in the
-/// enumeration, including one skipped because its name is not representable as
-/// UTF-8, or when the platform reports a known missing-interface OS error.
-/// Permission, parse, and other errors are returned as `Err`.
+/// enumeration or when the platform reports a known missing-interface OS
+/// error. Permission, parse, invalid-input, and other errors are returned as
+/// `Err`.
 ///
 /// ## Example
 ///
@@ -608,7 +612,8 @@ pub fn interface_by_index(index: u32) -> io::Result<Option<Interface>> {
 /// let interface = interface_by_name(&name).unwrap();
 /// println!("{:?}", interface);
 /// ```
-pub fn interface_by_name(name: &str) -> io::Result<Option<Interface>> {
+pub fn interface_by_name(name: impl AsRef<OsStr>) -> io::Result<Option<Interface>> {
+  let name = name.as_ref();
   let index = match missing_interface_to_none(ifname_to_index(name))? {
     Some(index) => index,
     None => return Ok(None),
@@ -622,7 +627,7 @@ pub fn interface_by_name(name: &str) -> io::Result<Option<Interface>> {
     if #[cfg(windows)] {
       Ok(interfaces.into_iter().find(|interface| interface.index == index))
     } else {
-      Ok(interfaces.into_iter().find(|interface| interface.index == index && interface.name == name))
+      Ok(interfaces.into_iter().find(|interface| interface.index == index && interface.name.as_os_str() == name))
     }
   }
 }
@@ -1033,7 +1038,7 @@ mod tests {
     Interface {
       index: 7,
       mtu: 1500,
-      name: SmolStr::new("test0"),
+      name: InterfaceName::from("test0"),
       hardware_addr,
       flags: Flags::UP,
     }

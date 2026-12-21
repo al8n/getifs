@@ -1,5 +1,25 @@
 # UNRELEASED
 
+### Breaking changes (0.9.0)
+
+- Introduce `InterfaceName` to preserve operating-system interface names
+  losslessly across Linux, Android (including the API 30+ `SIOCGIF*` fallback),
+  BSD/macOS, and Windows instead of dropping interfaces with non-UTF-8 Unix
+  names or unpaired Windows UTF-16 surrogates.
+  - Valid UTF-8 names remain inline via `SmolStr` (zero heap allocation up to
+    23 bytes); non-UTF-8 / ill-formed UTF-16 names retain their exact native
+    `OsStr` representation (`as_str() -> Option<&str>`, `as_os_str() -> &OsStr`,
+    Unix `as_bytes()`, Windows `encode_wide()`, `to_string_lossy()`).
+  - `Interface::name()`, `InterfaceAddress::name()`, `ifindex_to_name()`, and
+    the `name()` accessors on `IfAddr`/`Ifv4Addr`/`Ifv6Addr`,
+    `IfNet`/`Ifv4Net`/`Ifv6Net`, and `IpRoute`/`Ipv4Route`/`Ipv6Route` now
+    return `InterfaceName` (or `&InterfaceName`).
+  - `predicate::name` now takes `Fn(&InterfaceName) -> bool`.
+  - `ifname_to_index`, `interface_by_name`, `ifname_to_v4_iface`,
+    `ifname_to_v6_iface`, and `ifname_to_iface` now accept `impl AsRef<OsStr>`,
+    allowing `&str`, `&InterfaceName`, and `&OsStr` lookups to round-trip
+    losslessly.
+
 # RELEASED
 
 ## 0.8.0 (October 29th, 2026)

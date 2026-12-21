@@ -9,17 +9,21 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use std::net::IpAddr;
 
-fn interface_disappeared(index: u32, name: &str) -> Result<bool, String> {
+fn interface_disappeared(index: u32, name: &getifs::InterfaceName) -> Result<bool, String> {
   getifs::interfaces()
     .map(|interfaces| {
       !interfaces
         .iter()
-        .any(|interface| interface.index() == index && interface.name().as_str() == name)
+        .any(|interface| interface.index() == index && interface.name() == name)
     })
     .map_err(|error| format!("revalidate interface {name} ({index}): {error}"))
 }
 
-fn address_disappeared(index: u32, name: &str, address: IpAddr) -> Result<bool, String> {
+fn address_disappeared(
+  index: u32,
+  name: &getifs::InterfaceName,
+  address: IpAddr,
+) -> Result<bool, String> {
   if interface_disappeared(index, name)? {
     return Ok(true);
   }
@@ -36,7 +40,7 @@ fn address_disappeared(index: u32, name: &str, address: IpAddr) -> Result<bool, 
 fn record_interface_failure(
   errors: &mut Vec<String>,
   index: u32,
-  name: &str,
+  name: &getifs::InterfaceName,
   operation: &str,
   error: impl std::fmt::Display,
 ) -> bool {
@@ -51,7 +55,7 @@ fn record_interface_failure(
 fn record_address_failure(
   errors: &mut Vec<String>,
   index: u32,
-  name: &str,
+  name: &getifs::InterfaceName,
   address: IpAddr,
   error: impl std::fmt::Display,
 ) -> bool {
@@ -100,10 +104,10 @@ pub extern "system" fn Java_dev_getifs_androidharness_NativeBridge_runChecks<'lo
 
       for interface in &ifaces {
         let index = interface.index();
-        let name = interface.name().to_string();
+        let name = interface.name().clone();
 
         match getifs::interface_by_index(index) {
-          Ok(Some(found)) if found.index() == index && found.name().as_str() == name => {}
+          Ok(Some(found)) if found.index() == index && found.name() == &name => {}
           Ok(Some(found)) => errors.push(format!(
             "interface_by_index({index}) returned {} ({}) instead of {name}",
             found.index(),
@@ -128,7 +132,7 @@ pub extern "system" fn Java_dev_getifs_androidharness_NativeBridge_runChecks<'lo
         }
 
         match getifs::interface_by_name(&name) {
-          Ok(Some(found)) if found.index() == index && found.name().as_str() == name => {}
+          Ok(Some(found)) if found.index() == index && found.name() == &name => {}
           Ok(Some(found)) => errors.push(format!(
             "interface_by_name({name}) returned {} ({}) instead of {index}",
             found.index(),

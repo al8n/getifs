@@ -1,6 +1,10 @@
-use std::io;
+use std::{ffi::OsStr, io};
 
 /// Returns the index of the interface by the given name.
+///
+/// Accepts any operating-system string (`&str`, `&InterfaceName`, `&OsStr`,
+/// etc.), so interfaces with non-UTF-8 names on Unix or unpaired UTF-16
+/// surrogates on Windows can be looked up losslessly.
 ///
 /// ## Example
 ///
@@ -12,15 +16,16 @@ use std::io;
 ///
 /// assert_eq!(interface.index(), index);
 /// ```
-pub fn ifname_to_index(name: &str) -> io::Result<u32> {
-  ifname_to_index_in(name)
+pub fn ifname_to_index(name: impl AsRef<OsStr>) -> io::Result<u32> {
+  ifname_to_index_in(name.as_ref())
 }
 
 #[cfg(bsd_like)]
-fn ifname_to_index_in(name: &str) -> io::Result<u32> {
-  use std::ffi::CString;
+fn ifname_to_index_in(name: &OsStr) -> io::Result<u32> {
+  use std::{ffi::CString, os::unix::ffi::OsStrExt};
 
-  let name_cstr = CString::new(name).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+  let name_cstr =
+    CString::new(name.as_bytes()).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
 
   let res = unsafe { libc::if_nametoindex(name_cstr.as_ptr()) };
 
@@ -32,9 +37,12 @@ fn ifname_to_index_in(name: &str) -> io::Result<u32> {
 }
 
 #[cfg(linux_like)]
-fn ifname_to_index_in(name: &str) -> io::Result<u32> {
-  use rustix::net::{
-    netdevice::name_to_index, socket_with, AddressFamily, SocketFlags, SocketType,
+fn ifname_to_index_in(name: &OsStr) -> io::Result<u32> {
+  use std::os::unix::ffi::OsStrExt;
+
+  use rustix::{
+    fd::AsFd,
+    net::{socket_with, AddressFamily, SocketFlags, SocketType},
   };
 
   let socket_fd = socket_with(
@@ -44,11 +52,11 @@ fn ifname_to_index_in(name: &str) -> io::Result<u32> {
     None,
   )?;
 
-  name_to_index(socket_fd, name).map_err(Into::into)
+  crate::os::ifreq::name_to_index_raw(socket_fd.as_fd(), name.as_bytes())
 }
 
 #[cfg(windows)]
-fn ifname_to_index_in(name: &str) -> io::Result<u32> {
+fn ifname_to_index_in(name: &OsStr) -> io::Result<u32> {
   use std::ffi::CString;
 
   use widestring::U16CString;
@@ -60,9 +68,9 @@ fn ifname_to_index_in(name: &str) -> io::Result<u32> {
 
   use crate::os::win32_status_error;
 
-  fn try_friendly_name(name: &str) -> io::Result<u32> {
+  fn try_friendly_name(name: &OsStr) -> io::Result<u32> {
     let wide_name =
-      U16CString::from_str(name).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+      U16CString::from_os_str(name).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
 
     let mut luid = NET_LUID_LH { Value: 0 };
 
@@ -94,8 +102,11 @@ fn ifname_to_index_in(name: &str) -> io::Result<u32> {
   match try_friendly_name(name) {
     Ok(index) => Ok(index),
     Err(alias_error) => {
+      let Some(name_str) = name.to_str() else {
+        return Err(alias_error);
+      };
       let name_cstr =
-        CString::new(name).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        CString::new(name_str).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
       let index = unsafe { if_nametoindex(name_cstr.as_ptr() as _) };
       if index == 0 {
         Err(alias_error)
@@ -118,6 +129,12 @@ mod tests {
   fn nonexistent_name_returns_err() {
     let r = ifname_to_index("nonexistent_iface_xyz_12345");
     assert!(r.is_err());
+  }
+
+  #[test]
+  fn interior_nul_returns_invalid_input() {
+    let err = ifname_to_index("lo\0bad").unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
   }
 
   // Covers the success arm by round-tripping a real interface

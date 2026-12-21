@@ -781,12 +781,12 @@ fn hardware_addr_from_attr(data: &[u8]) -> Option<HardwareAddr> {
 }
 
 #[inline]
-fn interface_name_from_attr(data: &[u8]) -> Option<&str> {
+fn interface_name_from_attr(data: &[u8]) -> crate::InterfaceName {
   let nul = data
     .iter()
     .position(|&byte| byte == 0)
     .unwrap_or(data.len());
-  std::str::from_utf8(&data[..nul]).ok()
+  crate::InterfaceName::from_bytes(&data[..nul])
 }
 
 pub(super) fn netlink_interface(family: AddressFamily, ifi: u32) -> io::Result<TinyVec<Interface>> {
@@ -828,7 +828,6 @@ fn netlink_interface_once<T: Transport>(
           info_hdr.index as u32,
           Flags::from_bits_retain(info_hdr.flags),
         );
-        let mut invalid_name = false;
         while info_data.len() >= RtAttr::SIZE {
           let attr = RtAttr {
             len: u16::from_ne_bytes(info_data[..2].try_into().unwrap()),
@@ -856,10 +855,9 @@ fn netlink_interface_once<T: Transport>(
             IFLA_IFNAME => {
               // Kernel-emitted IFLA_IFNAME is null-terminated, but bound
               // the read to this attribute in case of malformed input.
-              match interface_name_from_attr(data) {
-                Some(name) => interface.name = name.into(),
-                None => invalid_name = true,
-              }
+              // Linux permits arbitrary non-NUL bytes, so preserve raw
+              // non-UTF-8 bytes rather than dropping the interface.
+              interface.name = interface_name_from_attr(data);
             }
             IFLA_ADDRESS => interface.hardware_addr = hardware_addr_from_attr(data),
             _ => {}
@@ -867,9 +865,7 @@ fn netlink_interface_once<T: Transport>(
 
           info_data = &info_data[alen..];
         }
-        if !invalid_name {
-          interfaces.push(interface);
-        }
+        interfaces.push(interface);
       }
       _ => {}
     }
@@ -3240,16 +3236,26 @@ mod netlink_tests {
   }
 
   #[test]
-  fn link_dump_skips_only_the_link_with_a_non_utf8_name() {
-    let mut dump = frame(RTM_NEWLINK as u16, 0, &link(1, b"\xff\xfe\0"));
+  fn link_dump_preserves_link_with_a_non_utf8_name() {
+    let mut dump = frame(RTM_NEWLINK as u16, 0, &link(1, b"eth\xff\xfe\0"));
     dump.extend(frame(RTM_NEWLINK as u16, 0, &link(2, b"eth0\0")));
     dump.extend(frame(NLMSG_DONE as u16, 0, &[]));
 
-    let mut replay = Replay::new(vec![dump]);
+    let mut replay = Replay::new(vec![dump.clone()]);
     let interfaces = netlink_interface_with(&mut replay, AddressFamily::UNSPEC, 0).unwrap();
-    assert_eq!(interfaces.len(), 1);
-    assert_eq!(interfaces[0].index(), 2);
-    assert_eq!(interfaces[0].name(), "eth0");
+    assert_eq!(interfaces.len(), 2);
+    assert_eq!(interfaces[0].index(), 1);
+    assert_eq!(interfaces[0].name().as_str(), None);
+    assert_eq!(interfaces[0].name().as_bytes(), b"eth\xff\xfe");
+    assert_eq!(interfaces[1].index(), 2);
+    assert_eq!(interfaces[1].name(), "eth0");
+
+    // Numeric lookup must return the non-UTF-8 interface directly as well.
+    let mut single = Replay::new(vec![dump]);
+    let found = netlink_interface_with(&mut single, AddressFamily::UNSPEC, 1).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].index(), 1);
+    assert_eq!(found[0].name().as_bytes(), b"eth\xff\xfe");
   }
 
   #[test]

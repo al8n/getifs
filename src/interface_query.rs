@@ -3,9 +3,8 @@ use std::{cmp::Ordering, io, net::IpAddr};
 use ipnet::IpNet;
 use iprfc::RFC;
 use smallvec_wrapper::{SmallVec, TinyVec};
-use smol_str::SmolStr;
 
-use super::{interface_addrs, interfaces, DefaultInterfaces, IfNet, Interface};
+use super::{interface_addrs, interfaces, DefaultInterfaces, IfNet, Interface, InterfaceName};
 
 /// A single in-memory capture of interfaces and their unicast addresses.
 ///
@@ -127,9 +126,9 @@ impl<'a> InterfaceAddress<'a> {
     self.interface.index()
   }
 
-  /// Returns the cached UTF-8 interface name.
+  /// Returns the cached interface name.
   #[inline]
-  pub const fn name(self) -> &'a SmolStr {
+  pub const fn name(self) -> &'a InterfaceName {
     self.interface.name()
   }
 }
@@ -233,15 +232,15 @@ where
 
 /// Common typed [`InterfacePredicate`] constructors.
 pub mod predicate {
-  use super::{InterfaceAddress, InterfacePredicate, IpNet, RFC};
+  use super::{InterfaceAddress, InterfaceName, InterfacePredicate, IpNet, RFC};
   use crate::Flags;
 
-  /// Matches a cached UTF-8 interface name.
+  /// Matches a cached interface name.
   pub fn name<F>(predicate: F) -> impl InterfacePredicate
   where
-    F: Fn(&str) -> bool,
+    F: Fn(&InterfaceName) -> bool,
   {
-    move |address: InterfaceAddress<'_>| predicate(address.name().as_str())
+    move |address: InterfaceAddress<'_>| predicate(address.name())
   }
 
   /// Matches a record whose host address lies within `cidr`.
@@ -492,15 +491,15 @@ mod tests {
 
   use crate::{
     order, predicate, AddressComparator, DefaultInterfaces, Flags, HardwareAddr, IfNet, Interface,
-    InterfaceAddressIteratorExt, InterfaceAddressSliceExt, InterfacePredicate, InterfaceSnapshot,
-    SmolStr,
+    InterfaceAddressIteratorExt, InterfaceAddressSliceExt, InterfaceName, InterfacePredicate,
+    InterfaceSnapshot,
   };
 
   fn interface(index: u32, name: &str, flags: Flags, hardware: &[u8]) -> Interface {
     Interface {
       index,
       mtu: 1500,
-      name: SmolStr::new(name),
+      name: InterfaceName::from(name),
       hardware_addr: HardwareAddr::from_bytes(hardware),
       flags,
     }
@@ -530,7 +529,7 @@ mod tests {
     assert_eq!(snapshot.networks().len(), 4);
     let joined: Vec<_> = snapshot.iter().collect();
     assert_eq!(joined.len(), 3);
-    assert_eq!(joined[1].name().as_str(), "down");
+    assert_eq!(joined[1].name(), "down");
   }
 
   #[test]
@@ -539,7 +538,7 @@ mod tests {
     let cidr = IpNet::V4(Ipv4Net::new("10.0.0.0".parse().unwrap(), 8).unwrap());
     let records: Vec<_> = snapshot
       .matching(
-        predicate::name(|name| name.starts_with("en"))
+        predicate::name(|name| name.as_str().is_some_and(|s| s.starts_with("en")))
           .and(predicate::cidr(cidr))
           .and(predicate::flags(Flags::UP))
           .and(predicate::rfc(crate::rfc::RFC1918)),
