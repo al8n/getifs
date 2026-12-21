@@ -258,7 +258,7 @@ fn interface_method_addrs_by_filter_runs() {
 
   for interface in snapshot {
     let index = interface.index();
-    let name = interface.name().to_string();
+    let name = interface.name().clone();
     if let Err(error) = interface.addrs_by_filter(|_| true) {
       if interface_disappeared(index, &name) {
         continue;

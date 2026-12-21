@@ -44,7 +44,7 @@ macro_rules! if_addr {
         /// Returns the name of the interface.
         ///
         /// This method will invoke the `if_indextoname` function to get the name of the interface internally.
-        pub fn name(&self) -> std::io::Result<smol_str::SmolStr> {
+        pub fn name(&self) -> std::io::Result<crate::InterfaceName> {
           crate::idx_to_name::ifindex_to_name(self.index)
         }
 
@@ -113,7 +113,7 @@ impl IfAddr {
   /// Returns the name of the interface.
   ///
   /// This method will invoke the `if_indextoname` function to get the name of the interface internally.
-  pub fn name(&self) -> std::io::Result<smol_str::SmolStr> {
+  pub fn name(&self) -> std::io::Result<crate::InterfaceName> {
     crate::idx_to_name::ifindex_to_name(self.index())
   }
 

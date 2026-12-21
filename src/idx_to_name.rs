@@ -1,7 +1,10 @@
-use smol_str::SmolStr;
 use std::io;
 
+use crate::InterfaceName;
+
 /// Returns the name of the interface by the given index.
+///
+/// Preserves non-UTF-8 names on Unix and ill-formed UTF-16 aliases on Windows.
 ///
 /// ## Example
 ///
@@ -13,12 +16,12 @@ use std::io;
 ///
 /// assert_eq!(interface.name(), &name);
 /// ```
-pub fn ifindex_to_name(idx: u32) -> io::Result<SmolStr> {
+pub fn ifindex_to_name(idx: u32) -> io::Result<InterfaceName> {
   ifindex_to_name_in(idx)
 }
 
 #[cfg(bsd_like)]
-fn ifindex_to_name_in(idx: u32) -> io::Result<SmolStr> {
+fn ifindex_to_name_in(idx: u32) -> io::Result<InterfaceName> {
   use std::ffi::CStr;
 
   let mut ifname = [0u8; libc::IF_NAMESIZE + 1];
@@ -29,17 +32,14 @@ fn ifindex_to_name_in(idx: u32) -> io::Result<SmolStr> {
   }
 
   let name = unsafe { CStr::from_ptr(ifname.as_ptr() as *const libc::c_char) };
-
-  name
-    .to_str()
-    .map(SmolStr::new)
-    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+  Ok(InterfaceName::from_bytes(name.to_bytes()))
 }
 
 #[cfg(linux_like)]
-fn ifindex_to_name_in(idx: u32) -> io::Result<SmolStr> {
-  use rustix::net::{
-    netdevice::index_to_name_inlined, socket_with, AddressFamily, SocketFlags, SocketType,
+fn ifindex_to_name_in(idx: u32) -> io::Result<InterfaceName> {
+  use rustix::{
+    fd::AsFd,
+    net::{socket_with, AddressFamily, SocketFlags, SocketType},
   };
 
   let socket_fd = socket_with(
@@ -49,18 +49,12 @@ fn ifindex_to_name_in(idx: u32) -> io::Result<SmolStr> {
     None,
   )?;
 
-  // `index_to_name_inlined` (rustix 1.1) returns a stack-allocated
-  // `InlinedName` — no intermediate `String` on the heap. Interface
-  // names are bounded by `IF_NAMESIZE` (16), which fits within
-  // `SmolStr`'s inline capacity (23), so this stays allocation-free.
-  index_to_name_inlined(socket_fd, idx)
-    .map(|name| SmolStr::new(name.as_str()))
-    .map_err(Into::into)
+  crate::os::ifreq::index_to_name_raw(socket_fd.as_fd(), idx)
 }
 
 /// Returns the name of the interface by the given index.
 #[cfg(windows)]
-fn ifindex_to_name_in(idx: u32) -> io::Result<SmolStr> {
+fn ifindex_to_name_in(idx: u32) -> io::Result<InterfaceName> {
   use windows_sys::Win32::Foundation::NO_ERROR;
   use windows_sys::Win32::NetworkManagement::{
     IpHelper::{ConvertInterfaceIndexToLuid, ConvertInterfaceLuidToAlias},
@@ -106,7 +100,7 @@ mod tests {
 
   // Covers the `Err(...)` arm — a wildly out-of-range index has no
   // matching interface on any platform, so `if_indextoname` /
-  // `ConvertInterfaceIndexToLuid` returns null/non-zero and we
+  // `ConvertInterfaceIndexToLuid` / `SIOCGIFNAME` fails and we
   // surface the OS error.
   #[test]
   fn out_of_range_index_returns_err() {

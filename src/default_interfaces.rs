@@ -129,7 +129,7 @@ fn join_interfaces(interfaces: &[Interface], mut indices: SmallVec<u32>) -> Tiny
 mod tests {
   use smallvec_wrapper::{SmallVec, TinyVec};
 
-  use crate::{Flags, HardwareAddr, Interface, SmolStr};
+  use crate::{Flags, HardwareAddr, Interface, InterfaceName};
 
   use super::{join_default_interfaces, join_interfaces, DefaultInterfaces};
 
@@ -137,7 +137,7 @@ mod tests {
     Interface {
       index,
       mtu: 1500,
-      name: SmolStr::new(name),
+      name: InterfaceName::from(name),
       hardware_addr: HardwareAddr::from_bytes(&[index as u8; 6]),
       flags: Flags::UP,
     }
@@ -154,7 +154,7 @@ mod tests {
     let joined = join_interfaces(&interfaces, indices);
     assert_eq!(joined.len(), 2);
     assert_eq!(joined[0].index(), 2);
-    assert_eq!(joined[0].name().as_str(), "first");
+    assert_eq!(joined[0].name(), "first");
     assert_eq!(joined[1].index(), 3);
   }
 

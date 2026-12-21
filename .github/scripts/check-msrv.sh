@@ -20,8 +20,8 @@ trap cleanup EXIT
 git -C "$repo_root" archive --format=tar HEAD | tar -xf - -C "$worktree"
 
 cd "$worktree"
-cargo +1.85.0 generate-lockfile
-cargo +1.85.0 check --lib --all-features
-cargo +1.85.0 test --lib --tests --all-features
-cargo +1.85.0 doc --no-deps --all-features
-cargo +1.85.0 test --doc --all-features
+cargo +1.95.0 generate-lockfile
+cargo +1.95.0 check --lib --all-features
+cargo +1.95.0 test --lib --tests --all-features
+cargo +1.95.0 doc --no-deps --all-features
+cargo +1.95.0 test --doc --all-features

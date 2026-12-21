@@ -265,8 +265,8 @@ mod tests {
   use smallvec_wrapper::{SmallVec, TinyVec};
 
   use crate::{
-    DefaultInterfaces, Flags, HardwareAddr, IfNet, Ifv4Net, Ifv6Net, Interface, InterfaceSnapshot,
-    SmolStr,
+    DefaultInterfaces, Flags, HardwareAddr, IfNet, Ifv4Net, Ifv6Net, Interface, InterfaceName,
+    InterfaceSnapshot,
   };
 
   use super::{
@@ -277,7 +277,7 @@ mod tests {
     Interface {
       index,
       mtu: 1500,
-      name: SmolStr::new(name),
+      name: InterfaceName::from(name),
       hardware_addr: HardwareAddr::from_bytes(&[index as u8; 6]),
       flags,
     }

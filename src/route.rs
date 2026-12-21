@@ -3,9 +3,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use smallvec_wrapper::SmallVec;
-use smol_str::SmolStr;
 
-use super::os;
+use super::{os, InterfaceName};
 
 macro_rules! routev_impl {
   ($kind:literal) => {
@@ -47,7 +46,7 @@ macro_rules! routev_impl {
         /// Returns the output interface name.
         ///
         /// This method invokes `if_indextoname` internally.
-        pub fn name(&self) -> io::Result<SmolStr> {
+        pub fn name(&self) -> io::Result<InterfaceName> {
           crate::idx_to_name::ifindex_to_name(self.index)
         }
 
@@ -129,7 +128,7 @@ impl IpRoute {
   /// Returns the output interface name.
   ///
   /// This method invokes `if_indextoname` internally.
-  pub fn name(&self) -> io::Result<SmolStr> {
+  pub fn name(&self) -> io::Result<InterfaceName> {
     crate::idx_to_name::ifindex_to_name(self.index())
   }
 
@@ -390,6 +389,26 @@ mod tests {
       r.gateway(),
       Some(IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1))),
     );
+  }
+
+  #[cfg(not(target_os = "dragonfly"))]
+  #[test]
+  fn route_name_resolves_for_real_interface() {
+    let first = crate::interfaces().unwrap().into_iter().next().unwrap();
+    let v4 = Ipv4Route::new(
+      first.index(),
+      Ipv4Net::new(Ipv4Addr::UNSPECIFIED, 0).unwrap(),
+      None,
+    );
+    let v6 = Ipv6Route::new(
+      first.index(),
+      Ipv6Net::new(Ipv6Addr::UNSPECIFIED, 0).unwrap(),
+      None,
+    );
+    let r: IpRoute = v4.into();
+    assert_eq!(v4.name().unwrap(), *first.name());
+    assert_eq!(v6.name().unwrap(), *first.name());
+    assert_eq!(r.name().unwrap(), *first.name());
   }
 
   #[test]

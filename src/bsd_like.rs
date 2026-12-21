@@ -15,14 +15,16 @@ use libc::NET_RT_IFLIST2;
 // targets and re-exports `libc::ifa_msghdr` on Apple and FreeBSD.
 use compat::IfaMsghdr as ifa_msghdr;
 use smallvec_wrapper::{SmallVec, TinyVec};
-use smol_str::SmolStr;
 use std::{
   io, mem,
   net::{IpAddr, Ipv4Addr, Ipv6Addr},
   ptr::null_mut,
 };
 
-use super::{HardwareAddr, IfNet, Ifv4Net, Ifv6Net, Interface, IpRoute, Ipv4Route, Ipv6Route, Net};
+use super::{
+  HardwareAddr, IfNet, Ifv4Net, Ifv6Net, Interface, InterfaceName, IpRoute, Ipv4Route, Ipv6Route,
+  Net,
+};
 
 use super::{Address, IfAddr, Ifv4Addr, Ifv6Addr};
 
@@ -369,7 +371,7 @@ bitflags::bitflags! {
   }
 }
 
-fn parse(b: &[u8]) -> io::Result<Option<(SmolStr, Option<HardwareAddr>)>> {
+fn parse(b: &[u8]) -> io::Result<(InterfaceName, Option<HardwareAddr>)> {
   if b.len() < 8 {
     return Err(invalid_address());
   }
@@ -421,23 +423,16 @@ fn parse(b: &[u8]) -> io::Result<Option<(SmolStr, Option<HardwareAddr>)>> {
 
   let data = &b[4..l];
   let name = if nlen > 0 {
-    // The public interface name is UTF-8 and is expected to round-trip
-    // through `interface_by_name`. A lossy replacement would invent a name
-    // the kernel cannot look up, while failing here would discard every
-    // otherwise valid interface in the snapshot. Skip only this interface.
-    let Ok(name) = core::str::from_utf8(&data[..nlen]) else {
-      return Ok(None);
-    };
-    SmolStr::from(name)
+    InterfaceName::from_bytes(&data[..nlen])
   } else {
-    SmolStr::default()
+    InterfaceName::empty()
   };
 
   let address_start = nlen;
   let address_end = address_start + alen;
   let addr = HardwareAddr::from_bytes(&data[address_start..address_end]);
 
-  Ok(Some((name, addr)))
+  Ok((name, addr))
 }
 
 #[cfg(fuzzing)]
@@ -914,21 +909,20 @@ fn parse_interface_table(buf: &[u8]) -> io::Result<TinyVec<Interface>> {
         // into an aligned local without that requirement.
         let ifm: if_msghdr = core::ptr::read_unaligned(src.as_ptr() as *const if_msghdr);
         if ifm.ifm_type as i32 == RTM_IFINFO {
-          if let Some((name, hardware_addr)) = parse(&src[HEADER_SIZE..l])? {
-            let interface = Interface {
-              index: ifm.ifm_index as u32,
-              // `ifi_mtu` is `u_int32_t` on Apple, `u_long` on FreeBSD/
-              // DragonFly, `uint64_t` on NetBSD, `u_int` on OpenBSD. Cast
-              // narrows to `u32` to match `Interface.mtu`'s type —
-              // realistic MTUs never exceed 65535 so this is lossless in
-              // practice.
-              mtu: ifm.ifm_data.ifi_mtu as u32,
-              name,
-              hardware_addr,
-              flags: Flags::from_bits_retain(ifm.ifm_flags as u32),
-            };
-            results.push(interface);
-          }
+          let (name, hardware_addr) = parse(&src[HEADER_SIZE..l])?;
+          let interface = Interface {
+            index: ifm.ifm_index as u32,
+            // `ifi_mtu` is `u_int32_t` on Apple, `u_long` on FreeBSD/
+            // DragonFly, `uint64_t` on NetBSD, `u_int` on OpenBSD. Cast
+            // narrows to `u32` to match `Interface.mtu`'s type —
+            // realistic MTUs never exceed 65535 so this is lossless in
+            // practice.
+            mtu: ifm.ifm_data.ifi_mtu as u32,
+            name,
+            hardware_addr,
+            flags: Flags::from_bits_retain(ifm.ifm_flags as u32),
+          };
+          results.push(interface);
         }
       }
 
@@ -1464,10 +1458,10 @@ mod tests {
     index: u16,
     flags: Flags,
     mtu: u16,
-    name: &str,
+    name: &[u8],
     hardware_addr: &[u8],
   ) -> Vec<u8> {
-    let sdl = link_addr(index, name.as_bytes(), hardware_addr, &[]);
+    let sdl = link_addr(index, name, hardware_addr, &[]);
 
     let mut message = routing_message::<if_msghdr>(RTM_IFINFO, &padded_sockaddr(&sdl));
     let header = message.as_mut_ptr().cast::<if_msghdr>();
@@ -1497,7 +1491,6 @@ mod tests {
     let parsed = |address: &[u8]| {
       parse(&link_addr(7, b"en7", address, &[]))
         .unwrap()
-        .unwrap()
         .1
         .unwrap()
     };
@@ -1522,7 +1515,7 @@ mod tests {
   #[test]
   fn parse_link_addr_uses_name_address_and_selector_offsets() {
     let frame = link_addr(7, b"bridge7", &[1, 2, 3, 4, 5], &[0xaa, 0xbb, 0xcc]);
-    let (name, hardware_addr) = parse(&frame).unwrap().unwrap();
+    let (name, hardware_addr) = parse(&frame).unwrap();
     assert_eq!(name, "bridge7");
     assert_eq!(hardware_addr.unwrap().as_bytes(), &[1, 2, 3, 4, 5]);
   }
@@ -1530,7 +1523,7 @@ mod tests {
   #[test]
   fn parse_link_addr_normalizes_empty_and_all_zero_addresses() {
     for address in [&[][..], &[0; 5], &[0; 6], &[0; 8], &[0; 20]] {
-      let (_, hardware_addr) = parse(&link_addr(7, b"en7", address, &[])).unwrap().unwrap();
+      let (_, hardware_addr) = parse(&link_addr(7, b"en7", address, &[])).unwrap();
       assert!(hardware_addr.is_none(), "address length {}", address.len());
     }
   }
@@ -1564,9 +1557,9 @@ mod tests {
   #[test]
   fn parse_interface_table_decodes_ifinfo_fixture() {
     let mac = [0x02, 0, 0, 0, 0, 0x01];
-    let mut buf = ifinfo_message(7, Flags::UP | Flags::RUNNING, 1500, "en7", &mac);
+    let mut buf = ifinfo_message(7, Flags::UP | Flags::RUNNING, 1500, b"en7", &mac);
     // A message from another routing-socket version is skipped whole.
-    let mut other_version = ifinfo_message(8, Flags::UP, 1500, "en8", &mac);
+    let mut other_version = ifinfo_message(8, Flags::UP, 1500, b"en8", &mac);
     other_version[2] = RTM_VERSION as u8 + 1;
     buf.extend(other_version);
 
@@ -1581,7 +1574,7 @@ mod tests {
 
   #[test]
   fn parse_interface_table_normalizes_an_all_zero_mac() {
-    let message = ifinfo_message(7, Flags::UP, 1500, "en7", &[0; 6]);
+    let message = ifinfo_message(7, Flags::UP, 1500, b"en7", &[0; 6]);
     let interfaces = parse_interface_table(&message).unwrap();
     assert_eq!(interfaces.len(), 1);
     assert!(interfaces[0].hardware_addr().is_none());
@@ -1590,7 +1583,7 @@ mod tests {
 
   #[test]
   fn parse_interface_table_rejects_truncated_fixture() {
-    let message = ifinfo_message(7, Flags::UP, 1500, "en7", &[0x02, 0, 0, 0, 0, 0x01]);
+    let message = ifinfo_message(7, Flags::UP, 1500, b"en7", &[0x02, 0, 0, 0, 0, 0x01]);
     // The message declares more bytes than the buffer holds.
     let err = parse_interface_table(&message[..message.len() - 1]).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
@@ -1998,13 +1991,36 @@ mod tests {
   }
 
   #[test]
-  fn parse_link_addr_skips_non_utf8_name() {
-    let mut buf = [0u8; 9];
+  fn parse_link_addr_preserves_non_utf8_name() {
+    let mut buf = [0u8; 10];
     // sockaddr_dl fields after len/family/index: type, nlen, alen, slen.
     buf[0] = buf.len() as u8;
-    buf[5] = 1;
-    buf[8] = 0xff;
-    assert!(parse(&buf).unwrap().is_none());
+    buf[5] = 2;
+    buf[8] = b'e';
+    buf[9] = 0xff;
+    let (name, addr) = parse(&buf).unwrap();
+    assert_eq!(name.as_str(), None);
+    assert_eq!(name.as_bytes(), b"e\xff");
+    assert!(addr.is_none());
+
+    // Zero-length name decodes cleanly to an empty InterfaceName.
+    let empty_name = link_addr(7, b"", &[1; 6], &[]);
+    let (empty, mac) = parse(&empty_name).unwrap();
+    assert!(empty.is_empty());
+    assert!(mac.is_some());
+  }
+
+  #[test]
+  fn parse_interface_table_preserves_non_utf8_name() {
+    let mac = [0x02, 0, 0, 0, 0, 0x09];
+    let buf = ifinfo_message(9, Flags::UP | Flags::RUNNING, 1500, b"eth\xff", &mac);
+    let interfaces = parse_interface_table(&buf).unwrap();
+    assert_eq!(interfaces.len(), 1);
+    assert_eq!(interfaces[0].index(), 9);
+    assert_eq!(interfaces[0].mtu(), 1500);
+    assert_eq!(interfaces[0].name().as_str(), None);
+    assert_eq!(interfaces[0].name().as_bytes(), b"eth\xff");
+    assert_eq!(interfaces[0].mac_addr().unwrap().octets(), mac);
   }
 
   #[cfg(target_os = "dragonfly")]

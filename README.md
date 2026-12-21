@@ -25,7 +25,7 @@ Cross-platform network interface, MTU, gateway, multicast, and local/private/pub
 getifs = "0.8"
 ```
 
-The minimum supported Rust version is 1.85; see [Maintenance](#maintenance) for the `smol_str` resolver note.
+The minimum supported Rust version is 1.95.
 
 ## Highlights
 
@@ -182,7 +182,7 @@ assert!(ordered.iter().all(|record| record.interface().flags().contains(Flags::U
   corresponding slice.
 - The same interface can appear in both families.
 - The route and interface captures are weak snapshots, so an index that
-  vanishes or has no UTF-8 name is simply absent from the joined slice.
+  vanishes between captures is simply absent from the joined slice.
 - Link-local-only interfaces are still represented because this API starts
   from unfiltered interfaces, not from local address results.
 - A missing route or unavailable address-family stack yields an empty family
@@ -313,11 +313,12 @@ assert_eq!(net.checked_add_subnets(1).unwrap().addr().to_string(), "192.0.3.42")
   and `InvalidInput` for an address assigned to distinct interfaces. IPv6
   link-local addresses should be queried with their `IfAddr` scope.
 - `interface_by_index` and `interface_by_name` return `Ok(None)` when the
-  index or name is absent from the interface enumeration (including an
-  interface skipped for an unrepresentable name) or the OS reports a known
-  missing-interface status. Permission, parsing, and other system errors
-  remain errors. The older `ifname_to_v6_iface` and `ifname_to_iface` retain
-  their historical `Option` meanings; a missing name remains an error there.
+  index or name is absent from the interface enumeration or the OS reports a
+  known missing-interface status. Interfaces with non-UTF-8 (or ill-formed
+  UTF-16) names are preserved losslessly through `InterfaceName`. Permission,
+  parsing, invalid-input, and other system errors remain errors. The older
+  `ifname_to_v6_iface` and `ifname_to_iface` retain their historical `Option`
+  meanings; a missing name remains an error there.
 - Kernel reads are weak snapshots, not transactions. An interface, address,
   name, or index can change between calls (or during a multi-query operation),
   so callers must handle ordinary TOCTOU races.
@@ -343,11 +344,15 @@ assert_eq!(net.checked_add_subnets(1).unwrap().addr().to_string(), "192.0.3.42")
   are common semantic flags; additional constants are target-dependent.
 - Routes intentionally model only same-family destination/gateway pairs.
   Cross-family Linux `RTA_VIA` routes are omitted rather than misrepresented.
-- Interface names are UTF-8 only. A platform can skip an unrepresentable name;
-  getifs does not promise lossless non-UTF-8 name access.
-- `ipnet`, `rfc`, `probe`, `SmolStr`, `SmallVec`, and `TinyVec` are public
-  re-exports and part of the compatibility contract. Serde is not currently
-  exposed; it may be added later as an additive feature.
+- Interface names are represented by `InterfaceName`, which stores valid UTF-8
+  inline via `packvec::Utf8Bytes` and preserves non-UTF-8 Unix byte sequences
+  (inline via `packvec::Bytes`) and ill-formed Windows UTF-16 aliases
+  losslessly. Name lookup APIs accept `impl AsRef<OsStr>` so captured
+  `InterfaceName` values round-trip without UTF-8 loss.
+- `ipnet`, `rfc`, `probe`, `InterfaceName`, `packvec`, `Utf8Bytes`,
+  `SmallVec`, and `TinyVec` are public re-exports/types and part of the
+  compatibility contract. Serde is not currently exposed; it may be added later
+  as an additive feature.
 
 ## Android
 
@@ -375,7 +380,6 @@ Caveats on Android 11+ (API level 30+):
   (`interface_by_index()` / `interface_by_name()` are unaffected.)
 - The hardware (MAC) address is reported as `None` (Android restricts it for
   apps).
-- Interfaces with a non-UTF-8 name are skipped.
 - The ioctl socket requires the `android.permission.INTERNET` permission
   (which any networking app already holds).
 
@@ -396,7 +400,7 @@ heavy use of heap allocations for simple queries. `getifs` is faster because it:
   efficient buffer reuse.
 - **Has no libc dependency on Linux**: direct netlink socket communication.
 - **Avoids heap allocations for common cases**: it uses `SmallVec` and
-  `SmolStr` as its data structures.
+  `packvec` as its data structures.
 
 It also provides comprehensive interface information, including MTU and
 multicast support.
@@ -548,10 +552,7 @@ comparison.*
 
 ## Maintenance
 
-The MSRV is Rust 1.85. `smol_str` 0.3.4 and later require Rust 1.89, so on
-Rust 1.85–1.88 enable Cargo's MSRV-aware resolver
-(`resolver.incompatible-rust-versions = "fallback"` in Cargo configuration, or
-`package.resolver = "3"`) or run `cargo update -p smol_str --precise 0.3.2`.
+The MSRV is Rust 1.95 (required by `packvec`).
 
 The direct macro dependency is the maintained `pastey`
 crate, aliased as `paste` so existing macro invocations remain compatible.

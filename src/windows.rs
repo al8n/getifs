@@ -13,8 +13,8 @@ use windows_sys::{
 };
 
 use super::{
-  Address, HardwareAddr, IfAddr, IfNet, Ifv4Addr, Ifv4Net, Ifv6Addr, Ifv6Net, Interface, IpRoute,
-  Ipv4Route, Ipv6Route, Net,
+  Address, HardwareAddr, IfAddr, IfNet, Ifv4Addr, Ifv4Net, Ifv6Addr, Ifv6Net, Interface,
+  InterfaceName, IpRoute, Ipv4Route, Ipv6Route, Net,
 };
 
 pub(super) use gateway::*;
@@ -258,9 +258,8 @@ impl<'a> Iterator for AdapterIter<'a> {
 /// Resolves an interface name when its alias is unavailable.
 ///
 /// Returns `None` when `if_indextoname` fails or yields an empty or
-/// non-UTF-8 name: such a name could not be passed back to
-/// `ifname_to_index`.
-pub(super) fn interface_name_fallback(index: u32) -> Option<smol_str::SmolStr> {
+/// non-UTF-8 name.
+pub(super) fn interface_name_fallback(index: u32) -> Option<InterfaceName> {
   let mut name_buf = [0u8; IF_MAX_STRING_SIZE as usize + 1];
   // SAFETY: `if_indextoname` writes into `name_buf` (which is >= IF_NAMESIZE)
   // and returns either a pointer into that buffer or null.
@@ -272,7 +271,7 @@ pub(super) fn interface_name_fallback(index: u32) -> Option<smol_str::SmolStr> {
     .ok()
     .and_then(|name| name.to_str().ok())
     .filter(|name| !name.is_empty())
-    .map(smol_str::SmolStr::new)
+    .map(InterfaceName::from)
 }
 
 #[inline]
@@ -649,6 +648,21 @@ mod tests {
     let mut row = row("");
     row.InterfaceIndex = u32::MAX - 1;
     assert!(interface_from_row(&row).is_none());
+  }
+
+  #[test]
+  fn row_with_unpaired_surrogate_alias_is_preserved() {
+    let mut row = row("");
+    row.Alias[0] = b'e' as u16;
+    row.Alias[1] = 0xD800;
+    row.Alias[2] = 0;
+    let interface = interface_from_row(&row).expect("unpaired surrogate row must be preserved");
+    assert_eq!(interface.index(), 42);
+    assert_eq!(interface.name().as_str(), None);
+    assert_eq!(
+      interface.name().encode_wide().collect::<Vec<u16>>(),
+      [b'e' as u16, 0xD800]
+    );
   }
 
   // The loopback interface is administratively and operationally up on every
