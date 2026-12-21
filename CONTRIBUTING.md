@@ -1,7 +1,7 @@
 # Contributing
 
-`getifs` supports Rust 1.85.0 and newer. Before sending a change, run the
-relevant checks with Rust 1.85.0 as well as the normal platform test suite.
+`getifs` supports Rust 1.95.0 and newer. Before sending a change, run the
+relevant checks with Rust 1.95.0 as well as the normal platform test suite.
 Changes must be exercised on the platform paths they affect; Linux, Android,
 BSD/macOS, and Windows code should not be assumed equivalent.
 

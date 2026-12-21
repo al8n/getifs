@@ -144,19 +144,19 @@ mod tests {
 
   #[test]
   fn ifreq_for_name_validates_bounds_and_preserves_non_utf8_bytes() {
-    let err = ifreq_for_name(b"").unwrap_err();
+    let err = ifreq_for_name(b"").err().unwrap();
     assert_eq!(
       err.raw_os_error(),
       Some(rustix::io::Errno::NODEV.raw_os_error())
     );
 
-    let err = ifreq_for_name(&[b'a'; IF_NAMESIZE]).unwrap_err();
+    let err = ifreq_for_name(&[b'a'; IF_NAMESIZE]).err().unwrap();
     assert_eq!(
       err.raw_os_error(),
       Some(rustix::io::Errno::NODEV.raw_os_error())
     );
 
-    let err = ifreq_for_name(b"eth\0bad").unwrap_err();
+    let err = ifreq_for_name(b"eth\0bad").err().unwrap();
     assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
 
     let req = ifreq_for_name(b"eth\xff\xfe").unwrap();

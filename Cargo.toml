@@ -6,7 +6,7 @@ repository = "https://github.com/al8n/getifs"
 documentation = "https://docs.rs/getifs"
 description = "Cross-platform enumeration of network interfaces and their MTU, gateway, multicast, and local/private/public IP addresses."
 license = "MIT OR Apache-2.0"
-rust-version = "1.85.0"
+rust-version = "1.95.0"
 keywords = ["getifaddrs", "network-interface", "local-ip-address", "gateway", "mtu"]
 categories = ["network-programming"]
 # The Android CI harness, local design docs, and fuzz workspace are not part of the
@@ -44,7 +44,7 @@ iprobe = "1"
 ipnet = "2"
 iprfc = "1"
 paste = { package = "pastey", version = "0.2.3" }
-smol_str = "0.3.2"
+packvec = "0.1.2"
 smallvec-wrapper = "0.4"
 
 [target.'cfg(all(not(windows), not(any(target_os = "android", target_os = "linux"))))'.dependencies]

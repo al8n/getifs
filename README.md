@@ -25,7 +25,7 @@ Cross-platform network interface, MTU, gateway, multicast, and local/private/pub
 getifs = "0.8"
 ```
 
-The minimum supported Rust version is 1.85; see [Maintenance](#maintenance) for the `smol_str` resolver note.
+The minimum supported Rust version is 1.95.
 
 ## Highlights
 
@@ -345,13 +345,14 @@ assert_eq!(net.checked_add_subnets(1).unwrap().addr().to_string(), "192.0.3.42")
 - Routes intentionally model only same-family destination/gateway pairs.
   Cross-family Linux `RTA_VIA` routes are omitted rather than misrepresented.
 - Interface names are represented by `InterfaceName`, which stores valid UTF-8
-  inline (via `SmolStr`) and preserves non-UTF-8 Unix byte sequences and
-  ill-formed Windows UTF-16 aliases losslessly. Name lookup APIs accept
-  `impl AsRef<OsStr>` so captured `InterfaceName` values round-trip without
-  UTF-8 loss.
-- `ipnet`, `rfc`, `probe`, `InterfaceName`, `SmolStr`, `SmallVec`, and
-  `TinyVec` are public re-exports/types and part of the compatibility contract.
-  Serde is not currently exposed; it may be added later as an additive feature.
+  inline via `packvec::Utf8Bytes` and preserves non-UTF-8 Unix byte sequences
+  (inline via `packvec::Bytes`) and ill-formed Windows UTF-16 aliases
+  losslessly. Name lookup APIs accept `impl AsRef<OsStr>` so captured
+  `InterfaceName` values round-trip without UTF-8 loss.
+- `ipnet`, `rfc`, `probe`, `InterfaceName`, `packvec`, `Utf8Bytes`,
+  `SmallVec`, and `TinyVec` are public re-exports/types and part of the
+  compatibility contract. Serde is not currently exposed; it may be added later
+  as an additive feature.
 
 ## Android
 
@@ -399,7 +400,7 @@ heavy use of heap allocations for simple queries. `getifs` is faster because it:
   efficient buffer reuse.
 - **Has no libc dependency on Linux**: direct netlink socket communication.
 - **Avoids heap allocations for common cases**: it uses `SmallVec` and
-  `SmolStr` as its data structures.
+  `packvec` as its data structures.
 
 It also provides comprehensive interface information, including MTU and
 multicast support.
@@ -551,10 +552,7 @@ comparison.*
 
 ## Maintenance
 
-The MSRV is Rust 1.85. `smol_str` 0.3.4 and later require Rust 1.89, so on
-Rust 1.85–1.88 enable Cargo's MSRV-aware resolver
-(`resolver.incompatible-rust-versions = "fallback"` in Cargo configuration, or
-`package.resolver = "3"`) or run `cargo update -p smol_str --precise 0.3.2`.
+The MSRV is Rust 1.95 (required by `packvec`).
 
 The direct macro dependency is the maintained `pastey`
 crate, aliased as `paste` so existing macro invocations remain compatible.

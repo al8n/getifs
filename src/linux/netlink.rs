@@ -3364,8 +3364,10 @@ mod netlink_tests {
       Some(HardwareAddr::InfiniBand(_))
     ));
 
-    assert_eq!(interface_name_from_attr(b"eth0\0ignored"), Some("eth0"));
-    assert!(interface_name_from_attr(&[b'e', 0xff, 0]).is_none());
+    assert_eq!(interface_name_from_attr(b"eth0\0ignored"), "eth0");
+    let non_utf8 = interface_name_from_attr(&[b'e', 0xff, 0]);
+    assert_eq!(non_utf8.as_str(), None);
+    assert_eq!(non_utf8.as_bytes(), &[b'e', 0xff]);
   }
 
   // Regression guard for Android support (issue #4). `Handle::new()`

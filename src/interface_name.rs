@@ -7,19 +7,23 @@ use std::{
 };
 
 #[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 #[cfg(windows)]
 use std::os::windows::ffi::{EncodeWide, OsStrExt, OsStringExt};
 
-use smol_str::SmolStr;
+#[cfg(unix)]
+use packvec::Bytes;
+use packvec::Utf8Bytes;
 
 /// A captured operating-system network interface name.
 ///
-/// Valid UTF-8 names are stored inline without heap allocation when short
-/// (up to 23 bytes, covering POSIX `IFNAMSIZ`). Non-UTF-8 byte sequences on
-/// Unix and ill-formed UTF-16 aliases on Windows retain their exact native
-/// encoding so interface enumeration never drops valid interfaces and name
-/// lookups round-trip losslessly.
+/// Valid UTF-8 names are stored inline without heap allocation via
+/// [`Utf8Bytes`] (up to 31 bytes on 64-bit targets and 15 bytes on 32-bit
+/// targets, covering POSIX `IFNAMSIZ`). Non-UTF-8 byte sequences on Unix are
+/// likewise stored inline via [`packvec::Bytes`], while ill-formed UTF-16
+/// aliases on Windows retain their exact native `OsStr` encoding so interface
+/// enumeration never drops valid interfaces and name lookups round-trip
+/// losslessly.
 ///
 /// [`fmt::Display`] formats non-UTF-8 names lossily with the Unicode
 /// replacement character for logging and diagnostics. Always pass
@@ -33,12 +37,20 @@ pub struct InterfaceName {
 
 #[derive(Clone)]
 enum NameRepr {
-  /// Valid UTF-8 name, stored inline up to 23 bytes via [`SmolStr`].
-  Utf8(SmolStr),
-  /// Native non-UTF-8 operating-system name.
+  /// Valid UTF-8 name, stored inline when short via [`Utf8Bytes`].
+  Utf8(Utf8Bytes),
+  /// Non-UTF-8 Unix interface name, stored inline when short via
+  /// [`packvec::Bytes`].
+  ///
+  /// Invariant: never valid UTF-8, so [`NameRepr::Utf8`] and
+  /// [`NameRepr::Bytes`] never represent the same value.
+  #[cfg(unix)]
+  Bytes(Bytes),
+  /// Ill-formed Windows UTF-16 interface alias (contains unpaired surrogates).
   ///
   /// Invariant: never valid UTF-8, so [`NameRepr::Utf8`] and [`NameRepr::Os`]
   /// never represent the same value.
+  #[cfg(windows)]
   Os(Box<OsStr>),
 }
 
@@ -53,45 +65,46 @@ impl InterfaceName {
   #[inline]
   pub const fn empty() -> Self {
     Self {
-      inner: NameRepr::Utf8(SmolStr::new_static("")),
+      inner: NameRepr::Utf8(Utf8Bytes::new()),
     }
   }
 
-  /// Creates an interface name from a static UTF-8 string without allocating.
+  /// Creates an interface name from a static UTF-8 string without copying or
+  /// allocating.
   #[inline]
   pub const fn from_static(name: &'static str) -> Self {
     Self {
-      inner: NameRepr::Utf8(SmolStr::new_static(name)),
+      inner: NameRepr::Utf8(Utf8Bytes::from_static(name)),
     }
   }
 
-  /// Creates an interface name from raw Unix byte sequence.
+  /// Creates an interface name from raw Unix bytes.
   ///
-  /// Valid UTF-8 sequences are stored in the inline UTF-8 representation;
-  /// invalid UTF-8 sequences preserve their exact raw bytes.
+  /// Valid UTF-8 sequences use [`Utf8Bytes`]; invalid UTF-8 sequences preserve
+  /// their exact raw bytes inline via [`packvec::Bytes`].
   #[cfg(unix)]
   #[inline]
   pub fn from_bytes(bytes: &[u8]) -> Self {
     match core::str::from_utf8(bytes) {
       Ok(s) => Self {
-        inner: NameRepr::Utf8(SmolStr::new(s)),
+        inner: NameRepr::Utf8(Utf8Bytes::copy_from_str(s)),
       },
       Err(_) => Self {
-        inner: NameRepr::Os(Box::from(OsStr::from_bytes(bytes))),
+        inner: NameRepr::Bytes(Bytes::copy_from_slice(bytes)),
       },
     }
   }
 
   /// Creates an interface name from raw Windows UTF-16 code units.
   ///
-  /// Valid UTF-16 sequences are decoded to the inline UTF-8 representation;
-  /// sequences with unpaired surrogates preserve their exact UTF-16 code units.
+  /// Valid UTF-16 sequences are decoded to [`Utf8Bytes`]; sequences with
+  /// unpaired surrogates preserve their exact UTF-16 code units.
   #[cfg(windows)]
   #[inline]
   pub fn from_wide(units: &[u16]) -> Self {
     match String::from_utf16(units) {
       Ok(s) => Self {
-        inner: NameRepr::Utf8(SmolStr::from(s)),
+        inner: NameRepr::Utf8(Utf8Bytes::from(s)),
       },
       Err(_) => Self {
         inner: NameRepr::Os(OsString::from_wide(units).into_boxed_os_str()),
@@ -103,11 +116,22 @@ impl InterfaceName {
   fn from_os_str(name: &OsStr) -> Self {
     match name.to_str() {
       Some(s) => Self {
-        inner: NameRepr::Utf8(SmolStr::new(s)),
+        inner: NameRepr::Utf8(Utf8Bytes::copy_from_str(s)),
       },
-      None => Self {
-        inner: NameRepr::Os(Box::from(name)),
-      },
+      None => {
+        #[cfg(unix)]
+        {
+          Self {
+            inner: NameRepr::Bytes(Bytes::copy_from_slice(name.as_bytes())),
+          }
+        }
+        #[cfg(windows)]
+        {
+          Self {
+            inner: NameRepr::Os(Box::from(name)),
+          }
+        }
+      }
     }
   }
 
@@ -117,6 +141,9 @@ impl InterfaceName {
   pub fn as_str(&self) -> Option<&str> {
     match &self.inner {
       NameRepr::Utf8(s) => Some(s.as_str()),
+      #[cfg(unix)]
+      NameRepr::Bytes(_) => None,
+      #[cfg(windows)]
       NameRepr::Os(_) => None,
     }
   }
@@ -126,6 +153,9 @@ impl InterfaceName {
   pub fn as_os_str(&self) -> &OsStr {
     match &self.inner {
       NameRepr::Utf8(s) => OsStr::new(s.as_str()),
+      #[cfg(unix)]
+      NameRepr::Bytes(bytes) => OsStr::from_bytes(bytes.as_slice()),
+      #[cfg(windows)]
       NameRepr::Os(os) => os.as_ref(),
     }
   }
@@ -134,7 +164,10 @@ impl InterfaceName {
   #[cfg(unix)]
   #[inline]
   pub fn as_bytes(&self) -> &[u8] {
-    self.as_os_str().as_bytes()
+    match &self.inner {
+      NameRepr::Utf8(s) => s.as_str().as_bytes(),
+      NameRepr::Bytes(bytes) => bytes.as_slice(),
+    }
   }
 
   /// Returns an iterator over the raw UTF-16 code units of this Windows
@@ -158,6 +191,9 @@ impl InterfaceName {
   pub fn to_string_lossy(&self) -> Cow<'_, str> {
     match &self.inner {
       NameRepr::Utf8(s) => Cow::Borrowed(s.as_str()),
+      #[cfg(unix)]
+      NameRepr::Bytes(bytes) => String::from_utf8_lossy(bytes.as_slice()),
+      #[cfg(windows)]
       NameRepr::Os(os) => os.to_string_lossy(),
     }
   }
@@ -172,7 +208,10 @@ impl InterfaceName {
   #[inline]
   pub fn into_os_string(self) -> OsString {
     match self.inner {
-      NameRepr::Utf8(s) => OsString::from(s.as_str()),
+      NameRepr::Utf8(s) => OsString::from(String::from(s)),
+      #[cfg(unix)]
+      NameRepr::Bytes(bytes) => OsString::from_vec(Vec::from(bytes)),
+      #[cfg(windows)]
       NameRepr::Os(os) => os.into_os_string(),
     }
   }
@@ -182,22 +221,18 @@ impl InterfaceName {
   #[inline]
   pub fn into_string(self) -> Result<String, Self> {
     match self.inner {
-      NameRepr::Utf8(s) => Ok(s.into()),
-      NameRepr::Os(os) => Err(Self {
-        inner: NameRepr::Os(os),
-      }),
+      NameRepr::Utf8(s) => Ok(String::from(s)),
+      other => Err(Self { inner: other }),
     }
   }
 
-  /// Converts this name into an owned [`SmolStr`] if it is valid UTF-8,
+  /// Converts this name into a [`Utf8Bytes`] handle if it is valid UTF-8,
   /// returning `Err(self)` otherwise.
   #[inline]
-  pub fn into_smol_str(self) -> Result<SmolStr, Self> {
+  pub fn into_utf8_bytes(self) -> Result<Utf8Bytes, Self> {
     match self.inner {
       NameRepr::Utf8(s) => Ok(s),
-      NameRepr::Os(os) => Err(Self {
-        inner: NameRepr::Os(os),
-      }),
+      other => Err(Self { inner: other }),
     }
   }
 }
@@ -309,14 +344,14 @@ impl PartialEq<InterfaceName> for String {
   }
 }
 
-impl PartialEq<SmolStr> for InterfaceName {
+impl PartialEq<Utf8Bytes> for InterfaceName {
   #[inline]
-  fn eq(&self, other: &SmolStr) -> bool {
+  fn eq(&self, other: &Utf8Bytes) -> bool {
     self.as_str() == Some(other.as_str())
   }
 }
 
-impl PartialEq<InterfaceName> for SmolStr {
+impl PartialEq<InterfaceName> for Utf8Bytes {
   #[inline]
   fn eq(&self, other: &InterfaceName) -> bool {
     other.as_str() == Some(self.as_str())
@@ -369,7 +404,7 @@ impl From<&str> for InterfaceName {
   #[inline]
   fn from(value: &str) -> Self {
     Self {
-      inner: NameRepr::Utf8(SmolStr::new(value)),
+      inner: NameRepr::Utf8(Utf8Bytes::copy_from_str(value)),
     }
   }
 }
@@ -378,14 +413,14 @@ impl From<String> for InterfaceName {
   #[inline]
   fn from(value: String) -> Self {
     Self {
-      inner: NameRepr::Utf8(SmolStr::from(value)),
+      inner: NameRepr::Utf8(Utf8Bytes::from(value)),
     }
   }
 }
 
-impl From<SmolStr> for InterfaceName {
+impl From<Utf8Bytes> for InterfaceName {
   #[inline]
-  fn from(value: SmolStr) -> Self {
+  fn from(value: Utf8Bytes) -> Self {
     Self {
       inner: NameRepr::Utf8(value),
     }
@@ -414,9 +449,22 @@ impl From<OsString> for InterfaceName {
   fn from(value: OsString) -> Self {
     match value.into_string() {
       Ok(s) => Self::from(s),
-      Err(os) => Self {
-        inner: NameRepr::Os(os.into_boxed_os_str()),
-      },
+      Err(os) => {
+        #[cfg(unix)]
+        {
+          let raw = os.into_vec();
+          let bytes = Bytes::try_from_slice(&raw).unwrap_or_else(|| Bytes::from(raw));
+          Self {
+            inner: NameRepr::Bytes(bytes),
+          }
+        }
+        #[cfg(windows)]
+        {
+          Self {
+            inner: NameRepr::Os(os.into_boxed_os_str()),
+          }
+        }
+      }
     }
   }
 }
@@ -426,9 +474,20 @@ impl From<Box<OsStr>> for InterfaceName {
   fn from(value: Box<OsStr>) -> Self {
     match value.to_str() {
       Some(s) => Self::from(s),
-      None => Self {
-        inner: NameRepr::Os(value),
-      },
+      None => {
+        #[cfg(unix)]
+        {
+          Self {
+            inner: NameRepr::Bytes(Bytes::copy_from_slice(value.as_bytes())),
+          }
+        }
+        #[cfg(windows)]
+        {
+          Self {
+            inner: NameRepr::Os(value),
+          }
+        }
+      }
     }
   }
 }
@@ -459,12 +518,12 @@ impl TryFrom<InterfaceName> for String {
   }
 }
 
-impl TryFrom<InterfaceName> for SmolStr {
+impl TryFrom<InterfaceName> for Utf8Bytes {
   type Error = InterfaceName;
 
   #[inline]
   fn try_from(value: InterfaceName) -> Result<Self, Self::Error> {
-    value.into_smol_str()
+    value.into_utf8_bytes()
   }
 }
 
@@ -500,6 +559,7 @@ mod tests {
     assert_eq!(String::from("eth0"), name);
     assert_eq!(name, OsStr::new("eth0"));
     assert_eq!(OsStr::new("eth0"), name);
+    assert_eq!(name, packvec::Utf8Bytes::from_static("eth0"));
     assert_eq!(hash_of(&name), hash_of(OsStr::new("eth0")));
 
     let mut map = HashMap::new();
@@ -507,7 +567,7 @@ mod tests {
     assert_eq!(map.get(OsStr::new("eth0")), Some(&42));
 
     assert_eq!(name.clone().into_string().unwrap(), "eth0");
-    assert_eq!(name.clone().into_smol_str().unwrap(), "eth0");
+    assert_eq!(name.clone().into_utf8_bytes().unwrap(), "eth0");
     assert_eq!(OsString::from(name), OsString::from("eth0"));
   }
 
@@ -538,7 +598,7 @@ mod tests {
 
     let err = name.clone().into_string().unwrap_err();
     assert_eq!(err, name);
-    let err = name.clone().into_smol_str().unwrap_err();
+    let err = name.clone().into_utf8_bytes().unwrap_err();
     assert_eq!(err, name);
     assert_eq!(OsString::from(name).as_bytes(), raw);
   }
@@ -560,6 +620,8 @@ mod tests {
     assert_eq!(hash_of(&name), hash_of(expected_os.as_os_str()));
 
     let err = name.clone().into_string().unwrap_err();
+    assert_eq!(err, name);
+    let err = name.clone().into_utf8_bytes().unwrap_err();
     assert_eq!(err, name);
     assert_eq!(OsString::from(name), expected_os);
   }

@@ -2,14 +2,18 @@
 
 ### Breaking changes (0.9.0)
 
+- Replace `smol_str` with `packvec` (`0.1.2`) and bump MSRV to Rust 1.95.0;
+  re-export `packvec` and `Utf8Bytes` in place of `SmolStr`.
 - Introduce `InterfaceName` to preserve operating-system interface names
   losslessly across Linux, Android (including the API 30+ `SIOCGIF*` fallback),
   BSD/macOS, and Windows instead of dropping interfaces with non-UTF-8 Unix
   names or unpaired Windows UTF-16 surrogates.
-  - Valid UTF-8 names remain inline via `SmolStr` (zero heap allocation up to
-    23 bytes); non-UTF-8 / ill-formed UTF-16 names retain their exact native
-    `OsStr` representation (`as_str() -> Option<&str>`, `as_os_str() -> &OsStr`,
-    Unix `as_bytes()`, Windows `encode_wide()`, `to_string_lossy()`).
+  - Valid UTF-8 names are stored inline via `packvec::Utf8Bytes` (up to 31
+    bytes on 64-bit / 15 bytes on 32-bit, zero heap allocation for POSIX
+    `IFNAMSIZ`); non-UTF-8 Unix names are stored inline via `packvec::Bytes`
+    and ill-formed Windows UTF-16 names retain their exact native `OsStr`
+    (`as_str() -> Option<&str>`, `as_os_str() -> &OsStr`, Unix `as_bytes()`,
+    Windows `encode_wide()`, `to_string_lossy()`).
   - `Interface::name()`, `InterfaceAddress::name()`, `ifindex_to_name()`, and
     the `name()` accessors on `IfAddr`/`Ifv4Addr`/`Ifv6Addr`,
     `IfNet`/`Ifv4Net`/`Ifv6Net`, and `IpRoute`/`Ipv4Route`/`Ipv6Route` now

@@ -360,14 +360,14 @@ jobs:
           script: ./gradlew connectedAndroidTest
 
   msrv:
-    name: MSRV (Rust 1.85.0)
+    name: MSRV (Rust 1.95.0)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Install Rust 1.85.0
+      - name: Install Rust 1.95.0
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.85.0
+          toolchain: 1.95.0
       - name: Resolve and test a fresh MSRV checkout
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/getifs-msrv-target

@@ -3,7 +3,7 @@ name = "getifs-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2021"
-rust-version = "1.85.0"
+rust-version = "1.95.0"
 
 [package.metadata]
 cargo-fuzz = true
