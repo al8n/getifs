@@ -670,7 +670,8 @@ mod tests {
     assert_eq!(long_name.as_str(), None);
     assert_eq!(long_name.as_bytes(), long_raw.as_slice());
 
-    assert!(valid < name);
+    // Lexicographical byte order: b"eth\xff\xfe" ('e' = 0x65) < b"lo0" ('l' = 0x6c).
+    assert!(name < valid);
     assert_eq!(String::try_from(name.clone()).unwrap_err(), name);
     assert_eq!(Utf8Bytes::try_from(name.clone()).unwrap_err(), name);
     assert_eq!(name.clone().into_string().unwrap_err(), name);
