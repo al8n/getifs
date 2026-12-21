@@ -2002,6 +2002,12 @@ mod tests {
     assert_eq!(name.as_str(), None);
     assert_eq!(name.as_bytes(), b"e\xff");
     assert!(addr.is_none());
+
+    // Zero-length name decodes cleanly to an empty InterfaceName.
+    let empty_name = link_addr(7, b"", &[1; 6], &[]);
+    let (empty, mac) = parse(&empty_name).unwrap();
+    assert!(empty.is_empty());
+    assert!(mac.is_some());
   }
 
   #[test]

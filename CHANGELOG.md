@@ -2,7 +2,7 @@
 
 ### Breaking changes (0.9.0)
 
-- Replace `smol_str` with `packvec` (`0.1.2`) and bump MSRV to Rust 1.95.0;
+- Replace `smol_str` with `packvec` (`0.1`) and bump MSRV to Rust 1.95.0;
   re-export `packvec` and `Utf8Bytes` in place of `SmolStr`.
 - Introduce `InterfaceName` to preserve operating-system interface names
   losslessly across Linux, Android (including the API 30+ `SIOCGIF*` fallback),

@@ -530,13 +530,15 @@ impl TryFrom<InterfaceName> for Utf8Bytes {
 #[cfg(test)]
 mod tests {
   use std::{
-    borrow::Cow,
+    borrow::{Borrow, Cow},
+    cmp::Ordering,
     collections::{hash_map::DefaultHasher, HashMap},
     ffi::{OsStr, OsString},
     hash::{Hash, Hasher},
   };
 
   use super::InterfaceName;
+  use packvec::Utf8Bytes;
 
   fn hash_of<T: Hash + ?Sized>(value: &T) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -550,22 +552,67 @@ mod tests {
     assert!(!name.is_empty());
     assert_eq!(name.as_str(), Some("eth0"));
     assert_eq!(name.as_os_str(), OsStr::new("eth0"));
+    assert_eq!(name.as_ref(), OsStr::new("eth0"));
+    assert_eq!(Borrow::<OsStr>::borrow(&name), OsStr::new("eth0"));
+    assert_eq!(
+      name.as_encoded_bytes(),
+      OsStr::new("eth0").as_encoded_bytes()
+    );
     assert_eq!(name.to_string_lossy(), Cow::Borrowed("eth0"));
     assert_eq!(name.to_string(), "eth0");
+    assert_eq!(format!("{name:?}"), format!("{:?}", OsStr::new("eth0")));
+
+    // Symmetric PartialEq across all supported text and OS string types.
+    assert_eq!(name, *"eth0");
+    assert_eq!(*"eth0", name);
     assert_eq!(name, "eth0");
     assert_eq!("eth0", name);
     assert_eq!(&name, "eth0");
     assert_eq!(name, String::from("eth0"));
     assert_eq!(String::from("eth0"), name);
-    assert_eq!(name, OsStr::new("eth0"));
-    assert_eq!(OsStr::new("eth0"), name);
-    assert_eq!(name, packvec::Utf8Bytes::from_static("eth0"));
+    let os_ref: &OsStr = OsStr::new("eth0");
+    assert_eq!(name, *os_ref);
+    assert_eq!(*os_ref, name);
+    assert_eq!(name, os_ref);
+    assert_eq!(os_ref, name);
+    assert_eq!(name, OsString::from("eth0"));
+    assert_eq!(OsString::from("eth0"), name);
+    let utf8 = Utf8Bytes::from_static("eth0");
+    assert_eq!(name, utf8);
+    assert_eq!(utf8, name);
     assert_eq!(hash_of(&name), hash_of(OsStr::new("eth0")));
+
+    // Constructors and conversions.
+    assert_eq!(InterfaceName::new("eth0"), name);
+    assert_eq!(InterfaceName::from_static("eth0"), name);
+    assert_eq!(InterfaceName::from(String::from("eth0")), name);
+    assert_eq!(InterfaceName::from(utf8.clone()), name);
+    assert_eq!(InterfaceName::from(Cow::Borrowed("eth0")), name);
+    assert_eq!(
+      InterfaceName::from(Cow::<str>::Owned(String::from("eth0"))),
+      name
+    );
+    assert_eq!(InterfaceName::from(OsStr::new("eth0")), name);
+    assert_eq!(InterfaceName::from(OsString::from("eth0")), name);
+    assert_eq!(InterfaceName::from(Box::<OsStr>::from(os_ref)), name);
+    assert_eq!(InterfaceName::from(Cow::Borrowed(os_ref)), name);
+    assert_eq!(
+      InterfaceName::from(Cow::<OsStr>::Owned(OsString::from("eth0"))),
+      name
+    );
+
+    // Ordering matches OsStr.
+    let other = InterfaceName::from_static("eth1");
+    assert_eq!(name.partial_cmp(&other), Some(Ordering::Less));
+    assert_eq!(name.cmp(&other), Ordering::Less);
+    assert!(name < other);
 
     let mut map = HashMap::new();
     map.insert(name.clone(), 42u32);
     assert_eq!(map.get(OsStr::new("eth0")), Some(&42));
 
+    assert_eq!(String::try_from(name.clone()).unwrap(), "eth0");
+    assert_eq!(Utf8Bytes::try_from(name.clone()).unwrap(), "eth0");
     assert_eq!(name.clone().into_string().unwrap(), "eth0");
     assert_eq!(name.clone().into_utf8_bytes().unwrap(), "eth0");
     assert_eq!(OsString::from(name), OsString::from("eth0"));
@@ -582,24 +629,52 @@ mod tests {
   #[cfg(unix)]
   #[test]
   fn unix_non_utf8_bytes_are_preserved_losslessly() {
-    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    // Valid UTF-8 via from_bytes uses the inline UTF-8 path.
+    let valid = InterfaceName::from_bytes(b"lo0");
+    assert_eq!(valid.as_str(), Some("lo0"));
+    assert_eq!(valid.as_bytes(), b"lo0");
 
     let raw = b"eth\xff\xfe";
+    let os_raw = OsStr::from_bytes(raw);
     let name = InterfaceName::from_bytes(raw);
     assert!(!name.is_empty());
     assert_eq!(name.as_str(), None);
     assert_eq!(name.as_bytes(), raw);
-    assert_eq!(name.as_os_str(), OsStr::from_bytes(raw));
+    assert_eq!(name.as_os_str(), os_raw);
+    assert_eq!(name.as_encoded_bytes(), os_raw.as_encoded_bytes());
     assert_eq!(name.to_string_lossy(), "eth\u{FFFD}\u{FFFD}");
     assert_eq!(name.to_string(), "eth\u{FFFD}\u{FFFD}");
+    assert_eq!(format!("{name:?}"), format!("{os_raw:?}"));
     assert_ne!(name, "eth\u{FFFD}\u{FFFD}");
-    assert_eq!(name, OsStr::from_bytes(raw));
-    assert_eq!(hash_of(&name), hash_of(OsStr::from_bytes(raw)));
+    assert_eq!(name, os_raw);
+    assert_eq!(name, OsString::from_vec(raw.to_vec()));
+    assert_eq!(hash_of(&name), hash_of(os_raw));
 
-    let err = name.clone().into_string().unwrap_err();
-    assert_eq!(err, name);
-    let err = name.clone().into_utf8_bytes().unwrap_err();
-    assert_eq!(err, name);
+    // All OsStr / OsString / Box<OsStr> / Cow<OsStr> constructors preserve non-UTF-8.
+    assert_eq!(InterfaceName::new(os_raw), name);
+    assert_eq!(InterfaceName::from(os_raw), name);
+    assert_eq!(InterfaceName::from(OsString::from_vec(raw.to_vec())), name);
+    assert_eq!(InterfaceName::from(Box::<OsStr>::from(os_raw)), name);
+    assert_eq!(InterfaceName::from(Cow::Borrowed(os_raw)), name);
+    assert_eq!(
+      InterfaceName::from(Cow::<OsStr>::Owned(OsString::from_vec(raw.to_vec()))),
+      name
+    );
+
+    // Long (> 32 B) non-UTF-8 OsString exercises heap adoption cleanly.
+    let mut long_raw = vec![b'x'; 40];
+    long_raw.push(0xff);
+    let long_name = InterfaceName::from(OsString::from_vec(long_raw.clone()));
+    assert_eq!(long_name.as_str(), None);
+    assert_eq!(long_name.as_bytes(), long_raw.as_slice());
+
+    assert!(valid < name);
+    assert_eq!(String::try_from(name.clone()).unwrap_err(), name);
+    assert_eq!(Utf8Bytes::try_from(name.clone()).unwrap_err(), name);
+    assert_eq!(name.clone().into_string().unwrap_err(), name);
+    assert_eq!(name.clone().into_utf8_bytes().unwrap_err(), name);
     assert_eq!(OsString::from(name).as_bytes(), raw);
   }
 
@@ -608,21 +683,38 @@ mod tests {
   fn windows_unpaired_surrogates_are_preserved_losslessly() {
     use std::os::windows::ffi::OsStringExt;
 
+    let valid = InterfaceName::from_wide(&[b'L' as u16, b'A' as u16, b'N' as u16]);
+    assert_eq!(valid.as_str(), Some("LAN"));
+
     let raw = [b'e' as u16, b't' as u16, b'h' as u16, 0xD800];
     let name = InterfaceName::from_wide(&raw);
     assert!(!name.is_empty());
     assert_eq!(name.as_str(), None);
     assert_eq!(name.encode_wide().collect::<Vec<u16>>(), raw);
     let expected_os = OsString::from_wide(&raw);
-    assert_eq!(name.as_os_str(), expected_os.as_os_str());
+    let os_ref = expected_os.as_os_str();
+    assert_eq!(name.as_os_str(), os_ref);
+    assert_eq!(name.as_encoded_bytes(), os_ref.as_encoded_bytes());
     assert_eq!(name.to_string_lossy(), "eth\u{FFFD}");
+    assert_eq!(format!("{name:?}"), format!("{os_ref:?}"));
     assert_ne!(name, "eth\u{FFFD}");
-    assert_eq!(hash_of(&name), hash_of(expected_os.as_os_str()));
+    assert_eq!(name, expected_os);
+    assert_eq!(hash_of(&name), hash_of(os_ref));
 
-    let err = name.clone().into_string().unwrap_err();
-    assert_eq!(err, name);
-    let err = name.clone().into_utf8_bytes().unwrap_err();
-    assert_eq!(err, name);
+    assert_eq!(InterfaceName::new(os_ref), name);
+    assert_eq!(InterfaceName::from(os_ref), name);
+    assert_eq!(InterfaceName::from(expected_os.clone()), name);
+    assert_eq!(InterfaceName::from(Box::<OsStr>::from(os_ref)), name);
+    assert_eq!(InterfaceName::from(Cow::Borrowed(os_ref)), name);
+    assert_eq!(
+      InterfaceName::from(Cow::<OsStr>::Owned(expected_os.clone())),
+      name
+    );
+
+    assert_eq!(String::try_from(name.clone()).unwrap_err(), name);
+    assert_eq!(Utf8Bytes::try_from(name.clone()).unwrap_err(), name);
+    assert_eq!(name.clone().into_string().unwrap_err(), name);
+    assert_eq!(name.clone().into_utf8_bytes().unwrap_err(), name);
     assert_eq!(OsString::from(name), expected_os);
   }
 }

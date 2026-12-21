@@ -156,7 +156,17 @@ mod tests {
   #[cfg(windows)]
   #[test]
   fn unknown_name_reports_file_not_found() {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
     let error = ifname_to_index("getifs-none0").unwrap_err();
+    assert_eq!(
+      error.raw_os_error(),
+      Some(windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND as i32)
+    );
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+
+    let unpaired = OsString::from_wide(&[b'g' as u16, 0xD800]);
+    let error = ifname_to_index(&unpaired).unwrap_err();
     assert_eq!(
       error.raw_os_error(),
       Some(windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND as i32)
